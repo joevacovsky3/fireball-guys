@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>Fireball Guys</title>
 <style>
   html, body { margin: 0; padding: 0; overflow: hidden; background: #0b0e1a; height: 100%; }
@@ -52,6 +52,23 @@
   #overlay .play { margin-top: 26px; font-size: 24px; color: #ffae42; animation: pulse 1.4s infinite; }
   @keyframes pulse { 50% { opacity: .45; } }
   .hidden { display: none !important; }
+  /* ---- touch controls (touch devices only) ---- */
+  html, body { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #touchUI { position: fixed; inset: 0; z-index: 40; pointer-events: none; display: none; }
+  #touchUI.on { display: block; }
+  .tzone { position: absolute; top: 0; bottom: 130px; pointer-events: auto; touch-action: none; }
+  #tmove { left: 0; width: 42%; }
+  #tlook { right: 0; width: 58%; }
+  #tstick { position: absolute; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%;
+            border: 2px solid rgba(255,174,66,.5); background: rgba(20,16,10,.35); display: none; }
+  #tknob { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px;
+           border-radius: 50%; background: rgba(255,174,66,.65); }
+  #tbtns { position: absolute; right: 10px; bottom: 12px; display: flex; gap: 8px; pointer-events: auto; }
+  .tbtn { width: 52px; height: 52px; border-radius: 12px; border: 2px solid rgba(255,174,66,.45);
+          background: rgba(20,16,10,.55); color: #ffd9a0; font-size: 22px; display: flex;
+          align-items: center; justify-content: center; touch-action: none; }
+  .tbtn.active { border-color: #ffae42; background: rgba(255,106,0,.35); box-shadow: 0 0 10px rgba(255,106,0,.6); }
+  .tbtn.small { font-size: 12px; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -83,6 +100,20 @@
   <div id="jukeglow"></div>
   <div id="hurtflash"></div>
   <div id="msg"></div>
+</div>
+<div id="touchUI">
+  <div class="tzone" id="tmove"><div id="tstick"><div id="tknob"></div></div></div>
+  <div class="tzone" id="tlook"></div>
+  <div id="tbtns">
+    <div class="tbtn" data-w="fire">🔥</div>
+    <div class="tbtn" data-w="ice">❄️</div>
+    <div class="tbtn" data-w="rock">🪨</div>
+    <div class="tbtn" data-w="lightning">⚡</div>
+    <div class="tbtn" data-w="water">💧</div>
+    <div class="tbtn" data-w="pistol">🔫</div>
+    <div class="tbtn small" id="tjuke">JUKE</div>
+    <div class="tbtn small" id="tjump">JUMP</div>
+  </div>
 </div>
 <div id="overlay">
   <h1>FIREBALL GUYS</h1>
@@ -1746,6 +1777,7 @@ function setWeapon(k) {
   rockVM.visible = k === 'rock';
   boltVM.visible = k === 'lightning';
   waterVM.visible = k === 'water';
+  updateWeaponBtns();
   flashMsg(WEAPONS[k].name.replace(/^[^ ]+ /, ''), 800);
 }
 addEventListener('keydown', (e) => {
@@ -2235,7 +2267,13 @@ function updateHUD() {
 // ---------- input ----------
 overlay.addEventListener('click', () => {
   if (gameEnded) restart();
-  renderer.domElement.requestPointerLock();
+  if (isTouch || !renderer.domElement.requestPointerLock) {
+    // touch devices (iPad has no Pointer Lock API): start directly
+    overlay.classList.add('hidden');
+    running = true;
+  } else {
+    renderer.domElement.requestPointerLock();
+  }
 });
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === renderer.domElement) {
@@ -2258,18 +2296,20 @@ document.addEventListener('mousedown', () => {
   if (weaponKey === 'pistol') { mouseDown = true; pistolCd = 0; } // hold to fire
   else { charging = true; chargeT = 0; charge = 0; chargeMaxFlashed = false; chargeBarEl.style.display = 'block'; }
 });
+function releaseCharge(fire) {
+  if (!charging) return;
+  charging = false;
+  const c = charge;
+  charge = 0; chargeT = 0;
+  chargeBarEl.style.display = 'none';
+  chargeFillEl.style.width = '0%';
+  crosshairEl.style.transform = 'translate(-50%, -50%)';
+  crosshairEl.style.filter = '';
+  if (fire && running && !gameEnded) shoot(c);
+}
 addEventListener('mouseup', () => {
   mouseDown = false;
-  if (charging) {
-    charging = false;
-    const c = charge;
-    charge = 0; chargeT = 0;
-    chargeBarEl.style.display = 'none';
-    chargeFillEl.style.width = '0%';
-    crosshairEl.style.transform = 'translate(-50%, -50%)';
-    crosshairEl.style.filter = '';
-    if (document.pointerLockElement === renderer.domElement && running && !gameEnded) shoot(c);
-  }
+  if (charging) releaseCharge(document.pointerLockElement === renderer.domElement);
 });
 addEventListener('blur', () => { mouseDown = false; charging = false; charge = 0; chargeBarEl.style.display = 'none'; });
 addEventListener('keydown', (e) => {
@@ -2278,6 +2318,126 @@ addEventListener('keydown', (e) => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') tryJump();
 });
 addEventListener('keyup', (e) => { player.keys[e.code] = false; });
+
+// ---------- touch controls (iPad/phone: no Pointer Lock API there) ----------
+let isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
+let touchInited = false;
+function updateWeaponBtns() {
+  document.querySelectorAll('#tbtns .tbtn[data-w]').forEach(b => b.classList.toggle('active', b.dataset.w === weaponKey));
+}
+function initTouch() {
+  if (touchInited) return;
+  touchInited = true;
+  const tmoveZone = document.getElementById('tmove');
+  const tlookZone = document.getElementById('tlook');
+  const tstickEl = document.getElementById('tstick');
+  const tknobEl = document.getElementById('tknob');
+
+  // --- left zone: virtual joystick -> WASD keys ---
+  let moveId = null;
+  const moveOrg = { x: 0, y: 0 };
+  tmoveZone.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (moveId !== null) return;
+    const t = e.changedTouches[0];
+    moveId = t.identifier;
+    moveOrg.x = t.clientX; moveOrg.y = t.clientY;
+    tstickEl.style.display = 'block';
+    tstickEl.style.left = t.clientX + 'px';
+    tstickEl.style.top = t.clientY + 'px';
+    tknobEl.style.transform = 'translate(0px, 0px)';
+  }, { passive: false });
+  tmoveZone.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier !== moveId) continue;
+      let dx = t.clientX - moveOrg.x, dy = t.clientY - moveOrg.y;
+      const len = Math.hypot(dx, dy), max = 55;
+      if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+      tknobEl.style.transform = `translate(${dx}px, ${dy}px)`;
+      player.keys['KeyW'] = dy / max < -0.35;
+      player.keys['KeyS'] = dy / max > 0.35;
+      player.keys['KeyA'] = dx / max < -0.35;
+      player.keys['KeyD'] = dx / max > 0.35;
+    }
+  }, { passive: false });
+  const endMove = (e) => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier !== moveId) continue;
+      moveId = null;
+      tstickEl.style.display = 'none';
+      player.keys['KeyW'] = player.keys['KeyS'] = player.keys['KeyA'] = player.keys['KeyD'] = false;
+    }
+  };
+  tmoveZone.addEventListener('touchend', endMove);
+  tmoveZone.addEventListener('touchcancel', endMove);
+
+  // --- right zone: drag = aim · hold = charge (pistol: auto-fire) · tap = quick throw ---
+  let lookId = null, holdTimer = null;
+  const lookLast = { x: 0, y: 0 };
+  const lookStart = { t: 0 };
+  tlookZone.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (lookId !== null) return;
+    const t = e.changedTouches[0];
+    lookId = t.identifier;
+    lookLast.x = t.clientX; lookLast.y = t.clientY;
+    lookStart.t = performance.now();
+    holdTimer = setTimeout(() => {
+      if (lookId === null) return;
+      if (weaponKey === 'pistol') { mouseDown = true; pistolCd = 0; }
+      else { charging = true; chargeT = 0; charge = 0; chargeMaxFlashed = false; chargeBarEl.style.display = 'block'; }
+    }, 280);
+  }, { passive: false });
+  tlookZone.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier !== lookId) continue;
+      player.yaw -= (t.clientX - lookLast.x) * 0.0045;
+      player.pitch -= (t.clientY - lookLast.y) * 0.0045;
+      player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch));
+      lookLast.x = t.clientX; lookLast.y = t.clientY;
+    }
+  }, { passive: false });
+  const endLook = (e) => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier !== lookId) continue;
+      clearTimeout(holdTimer);
+      const dur = performance.now() - lookStart.t;
+      if (charging) releaseCharge(true);
+      else if (mouseDown) mouseDown = false;
+      else if (dur < 280 && running && !gameEnded) shoot(0);
+      lookId = null;
+    }
+  };
+  tlookZone.addEventListener('touchend', endLook);
+  tlookZone.addEventListener('touchcancel', endLook);
+
+  // --- buttons: weapons + juke + jump ---
+  document.querySelectorAll('#tbtns .tbtn[data-w]').forEach(btn => {
+    btn.addEventListener('touchstart', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      setWeapon(btn.dataset.w);
+    }, { passive: false });
+  });
+  document.getElementById('tjuke').addEventListener('touchstart', (e) => {
+    e.preventDefault(); e.stopPropagation(); tryJuke();
+  }, { passive: false });
+  document.getElementById('tjump').addEventListener('touchstart', (e) => {
+    e.preventDefault(); e.stopPropagation(); tryJump();
+  }, { passive: false });
+  updateWeaponBtns();
+}
+if (isTouch) {
+  document.getElementById('touchUI').classList.add('on');
+  document.getElementById('overlaybtn').textContent = 'TAP TO PLAY';
+  const ps = document.querySelectorAll('#overlay p');
+  ps[0].innerHTML = '🕹️ Left side — drag to move &nbsp;·&nbsp; 👆 Right side — drag to aim<br>Tap = throw &nbsp;·&nbsp; <b>Hold</b> = charge, release to fire<br>Buttons: 🔥 ❄️ 🪨 ⚡ 💧 🔫 weapons &nbsp;·&nbsp; JUKE &nbsp;·&nbsp; JUMP';
+  [1, 3, 6].forEach(i => { if (ps[i]) ps[i].style.display = 'none'; });
+  initTouch();
+}
 
 function restart() {
   for (const g of guys) scene.remove(g);
@@ -3102,6 +3262,8 @@ window.__game = { get guys() { return guys.length; }, get fireballs() { return f
   get vmState() { return { pistol: pistolVM.visible, fire: fireVM.visible, ice: iceVM.visible, rock: rockVM.visible, bolt: boltVM.visible, water: waterVM.visible, fireThrow: +fireThrow.toFixed(2), iceThrow: +iceThrow.toFixed(2), rockThrow: +rockThrow.toFixed(2), boltThrow: +boltThrow.toFixed(2), waterThrow: +waterThrow.toFixed(2), fireBall: +fireVM.userData.ball.scale.x.toFixed(2) }; },
   get vmDetail() { return { iceSpearParts: iceVM.children[1] ? iceVM.children[1].children.length : 0, fireFlames: fireVM.userData.flames.length, fireEmbers: fireVM.userData.embers.length, boltTendrils: boltVM.userData.tendrils.length, waterDrops: waterVM.userData.drops.length, rockChips: rockVM.userData.chips.length, pistolParts: pistolVM.children.length }; },
   setHold: (v) => { mouseDown = !!v; },
+  forceTouchUI: () => { document.getElementById('touchUI').classList.add('on'); initTouch(); },
+  setIsTouch: (v) => { isTouch = !!v; },
   chargeHold: (on) => {
     if (on) { charging = true; chargeT = 0; charge = 0; chargeMaxFlashed = false; chargeBarEl.style.display = 'block'; }
     else {
