@@ -15,15 +15,15 @@
     width: 22px; height: 22px;
   }
   #crosshair::before, #crosshair::after {
-    content: ''; position: absolute; background: #ffae42; box-shadow: 0 0 6px #ff6a00;
+    content: ''; position: absolute; background: var(--pc, #ffae42); box-shadow: 0 0 6px var(--pcg, #ff6a00);
   }
   #crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; }
   #crosshair::after { top: 10px; left: 0; width: 22px; height: 2px; }
   #chargebar { position: absolute; top: calc(50% + 24px); left: 50%; transform: translateX(-50%);
                width: 130px; height: 7px; background: rgba(10, 8, 6, .55);
-               border: 1px solid rgba(255, 174, 66, .5); border-radius: 4px; display: none; overflow: hidden; }
-  #chargefill { height: 100%; width: 0%; background: linear-gradient(90deg, #ff6a00, #ffae42, #fff4d8); }
-  #scorebox { position: absolute; top: 16px; left: 20px; font-size: 20px; line-height: 1.5; text-shadow: 0 0 8px #ff6a00; }
+               border: 1px solid var(--pcb, rgba(255, 174, 66, .5)); border-radius: 4px; display: none; overflow: hidden; }
+  #chargefill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--pcf1, #ff6a00), var(--pcf2, #ffae42), #fff4d8); }
+  #scorebox { position: absolute; top: 16px; left: 20px; font-size: 20px; line-height: 1.5; text-shadow: 0 0 8px var(--pcg, #ff6a00); }
   #healthbar {
     position: absolute; bottom: 24px; left: 20px; width: 240px; height: 18px;
     border: 2px solid #ffae42; border-radius: 4px; overflow: hidden;
@@ -69,6 +69,9 @@
           align-items: center; justify-content: center; touch-action: none; }
   .tbtn.active { border-color: #ffae42; background: rgba(255,106,0,.35); box-shadow: 0 0 10px rgba(255,106,0,.6); }
   .tbtn.small { font-size: 12px; font-weight: bold; }
+  #colorpick { position: fixed; left: 12px; bottom: 12px; width: 52px; height: 52px; z-index: 46;
+               border: 2px solid rgba(255,174,66,.45); border-radius: 12px; background: rgba(20,16,10,.55);
+               padding: 5px; cursor: pointer; pointer-events: auto; }
 </style>
 </head>
 <body>
@@ -115,6 +118,7 @@
     <div class="tbtn small" id="tjump">JUMP</div>
   </div>
 </div>
+<input type="color" id="colorpick" value="#ff6a00" title="Change your color">
 <div id="overlay">
   <h1>FIREBALL GUYS</h1>
   <p>WASD to move &nbsp;&middot;&nbsp; Mouse to aim &nbsp;&middot;&nbsp; Click to throw — <b>HOLD to charge</b> for a bigger, harder-hitting shot (release to fire)</p>
@@ -1604,6 +1608,51 @@ const fireVM = (() => {
 })();
 camera.add(fireVM);
 
+// ---------- player color: pick your fire ----------
+function tint(num, f) {
+  const r = (num >> 16) & 255, g = (num >> 8) & 255, b = num & 255;
+  const L = (v) => Math.max(0, Math.min(255, Math.round(v + (255 - v) * f)));
+  return (L(r) << 16) | (L(g) << 8) | L(b);
+}
+let playerColor = '#ff6a00';
+try { playerColor = localStorage.getItem('fbColor') || '#ff6a00'; } catch (e) {}
+function applyPlayerColor(hex, save) {
+  playerColor = hex;
+  const num = parseInt(hex.slice(1), 16);
+  const r = (num >> 16) & 255, g = (num >> 8) & 255, b = num & 255;
+  const rs = document.documentElement.style;
+  rs.setProperty('--pc', hex);                          // crosshair bars
+  rs.setProperty('--pcg', hex);                        // crosshair + score glow
+  rs.setProperty('--pcb', `rgba(${r}, ${g}, ${b}, .5)`); // charge bar border
+  rs.setProperty('--pcf1', hex);                       // charge fill
+  rs.setProperty('--pcf2', '#' + tint(num, 0.45).toString(16).padStart(6, '0'));
+  // fire weapon reads these live at spawn time
+  WEAPONS.fire.color = num;
+  WEAPONS.fire.light = num;
+  WEAPONS.fire.trail = tint(num, 0.35);
+  WEAPONS.fire.boom = [num, tint(num, 0.4)];
+  // hand viewmodel: orb, glow light, flame crown, embers
+  const fd = fireVM.userData;
+  fd.ball.material.color.setHex(num);
+  fd.ball.material.emissive.setHex(num);
+  fd.light.color.setHex(num);
+  fd.flames.forEach((f, i) => f.material.color.setHex(i % 2 ? tint(num, 0.35) : num));
+  fd.embers.forEach((e) => e.material.color.setHex(tint(num, 0.6)));
+  if (save) { try { localStorage.setItem('fbColor', hex); } catch (e) {} }
+}
+const colorPickEl = document.getElementById('colorpick');
+colorPickEl.value = playerColor;
+colorPickEl.addEventListener('input', () => applyPlayerColor(colorPickEl.value, true));
+// touch: tapping the swatch mid-game pauses (the native picker needs a moment)
+colorPickEl.addEventListener('touchstart', () => {
+  if (isTouch && running && !gameEnded) {
+    running = false;
+    overlay.classList.remove('hidden');
+    document.getElementById('overlaybtn').textContent = 'TAP TO RESUME';
+  }
+}, { passive: true });
+applyPlayerColor(playerColor, false);
+
 // ---------- ice spear viewmodel: hand gripping the spear ----------
 const iceVM = (() => {
   const vm = new THREE.Group();
@@ -1903,12 +1952,13 @@ function shoot(c = 0) {
       mesh.add(light);
     }
     if (w.kind === 'splash') {
-      // flickering flame halo around the core
+      // flickering flame halo around the core (tinted to your color)
+      const pc = w.light || 0xff5500;
       const halo = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 10),
-        new THREE.MeshBasicMaterial({ color: 0xff5500, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
+        new THREE.MeshBasicMaterial({ color: pc, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
       mesh.add(halo);
       const halo2 = new THREE.Mesh(new THREE.SphereGeometry(0.6, 10, 10),
-        new THREE.MeshBasicMaterial({ color: 0xff2200, transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending, depthWrite: false }));
+        new THREE.MeshBasicMaterial({ color: tint(pc, -0.3), transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending, depthWrite: false }));
       mesh.add(halo2);
     }
     scene.add(mesh);
@@ -3264,6 +3314,9 @@ window.__game = { get guys() { return guys.length; }, get fireballs() { return f
   setHold: (v) => { mouseDown = !!v; },
   forceTouchUI: () => { document.getElementById('touchUI').classList.add('on'); initTouch(); },
   setIsTouch: (v) => { isTouch = !!v; },
+  get playerColor() { return playerColor; },
+  get fireVMColor() { return fireVM.userData.ball.material.color.getHexString(); },
+  setPlayerColor: (hex) => applyPlayerColor(hex, true),
   chargeHold: (on) => {
     if (on) { charging = true; chargeT = 0; charge = 0; chargeMaxFlashed = false; chargeBarEl.style.display = 'block'; }
     else {
